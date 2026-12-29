@@ -71,3 +71,20 @@ test("server-side JavaScript is blocked in query projections", async () => {
   assert.equal(allowed.isError, false);
   assert.equal(allowed.calls.length, 1);
 });
+
+test("update requires an explicit filter object", async () => {
+  const args = { update: { $set: { hit: 1 } }, multi: true };
+  for (const filter of [undefined, null, "", "[]", "1", "null", "{", []]) {
+    const { calls, isError, text } = await callTool("update", {
+      ...args,
+      filter,
+    });
+    assert.equal(isError, true, `accepted ${JSON.stringify(filter)}`);
+    assert.match(text, /filter/i);
+    assert.equal(calls.length, 0);
+  }
+  for (const filter of [{}, "{}"]) {
+    const { calls } = await callTool("update", { ...args, filter });
+    assert.deepEqual(calls[0][0], {});
+  }
+});

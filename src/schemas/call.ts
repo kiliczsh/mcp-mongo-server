@@ -497,11 +497,20 @@ function parseFilter(
   }
 
   if (typeof filter === "string") {
+    let parsed: unknown;
     try {
-      return processObjectIdInFilter(JSON.parse(filter), objectIdMode);
+      parsed = JSON.parse(filter);
     } catch {
+      parsed = undefined;
+    }
+    // Arrays and scalars would otherwise convert to {}, which matches everything.
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("Invalid filter format: must be a valid JSON object");
     }
+    return processObjectIdInFilter(
+      parsed as Record<string, unknown>,
+      objectIdMode,
+    );
   }
 
   if (typeof filter === "object" && filter !== null && !Array.isArray(filter)) {
@@ -927,6 +936,12 @@ async function handleUpdate(
     throw new Error("Collection is required for update operation");
   }
   const { filter, update, upsert, multi } = args;
+  // A missing filter must not fall back to {}, which matches every document.
+  if (!filter) {
+    throw new Error(
+      "Filter is required for update operation. Pass {} to match every document.",
+    );
+  }
   const queryFilter = parseFilter(filter, objectIdMode);
 
   if (!allowServerJs) {
