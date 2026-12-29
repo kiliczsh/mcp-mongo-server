@@ -623,10 +623,8 @@ function convertValue(
 
 // Parse an ISO 8601 timestamp, plain or in ISODate("...") notation
 function parseDateString(value: string): Date | undefined {
-  const dateString =
-    value.startsWith("ISODate(") && value.endsWith(")")
-      ? value.substring(8, value.length - 2)
-      : value;
+  const notation = /^ISODate\((["'])(.*)\1\)$/.exec(value);
+  const dateString = notation ? notation[2] : value;
   return isISODateString(dateString) ? new Date(dateString) : undefined;
 }
 

@@ -154,3 +154,17 @@ test("argument conversion limits nesting through arrays", async () => {
   assert.match(text, /maximum depth/);
   assert.equal(calls.length, 0);
 });
+
+test("ISODate notation converts to a date", async () => {
+  for (const value of [`ISODate("${iso}")`, `ISODate('${iso}')`]) {
+    assert.deepEqual(await convertedFilter({ at: { $gte: value } }), {
+      at: { $gte: date },
+    });
+    assert.deepEqual(await convertedFilter({ at: { $in: [value] } }), {
+      at: { $in: [date] },
+    });
+  }
+  for (const value of ['ISODate("tomorrow")', "ISODate()"]) {
+    assert.deepEqual(await convertedFilter({ at: value }), { at: value });
+  }
+});
