@@ -538,11 +538,29 @@ function isObjectIdField(fieldName: string): boolean {
   );
 }
 
-// Helper function to process potential ObjectId strings in filters
+// Operators whose operand is compared with, or added to, the enclosing field.
+// { _id: { $in: ["<hex>"] } } must convert like { _id: "<hex>" }.
+const FIELD_VALUE_OPERATORS = new Set([
+  "$eq",
+  "$ne",
+  "$gt",
+  "$gte",
+  "$lt",
+  "$lte",
+  "$in",
+  "$nin",
+  "$all",
+  "$not",
+  "$elemMatch",
+  "$each",
+]);
+
+// Convert potential ObjectId and date strings anywhere in a document
 function processObjectIdInFilter(
   filter: Record<string, unknown>,
   objectIdMode: ObjectIdConversionMode = "auto",
   depth = 0,
+  parentField = "",
 ): Filter<Document> {
   if (depth > MAX_OBJECT_DEPTH) {
     throw new Error(
@@ -550,125 +568,66 @@ function processObjectIdInFilter(
     );
   }
 
-  // If objectIdMode is "none", don't convert any strings to ObjectIds
-  if (objectIdMode === "none") {
-    // Create a new filter object to handle dates
-    const result: Record<string, unknown> = {};
-
-    for (const [key, value] of Object.entries(filter)) {
-      if (typeof value === "string" && isISODateString(value)) {
-        // Convert ISO date string to Date object
-        result[key] = new Date(value);
-      } else if (
-        typeof value === "string" &&
-        value.startsWith("ISODate(") &&
-        value.endsWith(")")
-      ) {
-        // Handle ISODate("2025-01-01T00:00:00Z") format
-        const dateString = value.substring(8, value.length - 2);
-        if (isISODateString(dateString)) {
-          result[key] = new Date(dateString);
-        } else {
-          result[key] = value;
-        }
-      } else if (typeof value === "object" && value !== null) {
-        if (Array.isArray(value)) {
-          // For arrays, apply date conversion to each item
-          result[key] = value.map((item) => {
-            if (typeof item === "string" && isISODateString(item)) {
-              return new Date(item);
-            } else if (
-              typeof item === "string" &&
-              item.startsWith("ISODate(") &&
-              item.endsWith(")")
-            ) {
-              const dateString = item.substring(8, item.length - 2);
-              return isISODateString(dateString) ? new Date(dateString) : item;
-            }
-            return item;
-          });
-        } else {
-          // Process nested objects
-          result[key] = processObjectIdInFilter(
-            value as Record<string, unknown>,
-            "none",
-            depth + 1,
-          );
-        }
-      } else {
-        result[key] = value;
-      }
-    }
-    return result as Filter<Document>;
-  }
-
   const result: Record<string, unknown> = {};
-
   for (const [key, value] of Object.entries(filter)) {
-    if (typeof value === "string" && isObjectIdString(value)) {
-      // Convert string to ObjectId if either:
-      // 1. objectIdMode is "force" (convert all 24-char hex strings)
-      // 2. objectIdMode is "auto" AND the field name suggests it's an ObjectId
-      if (
-        objectIdMode === "force" ||
-        (objectIdMode === "auto" && isObjectIdField(key))
-      ) {
-        result[key] = new ObjectId(value);
-      } else {
-        result[key] = value;
-      }
-    } else if (typeof value === "string" && isISODateString(value)) {
-      // Convert ISO date string to Date object
-      result[key] = new Date(value);
-    } else if (
-      typeof value === "string" &&
-      value.startsWith("ISODate(") &&
-      value.endsWith(")")
-    ) {
-      // Handle ISODate("2025-01-01T00:00:00Z") format
-      const dateString = value.substring(8, value.length - 2);
-      if (isISODateString(dateString)) {
-        result[key] = new Date(dateString);
-      } else {
-        result[key] = value;
-      }
-    } else if (typeof value === "object" && value !== null) {
-      if (Array.isArray(value)) {
-        // For arrays, apply the same logic to each item
-        result[key] = value.map((item) => {
-          if (
-            typeof item === "string" &&
-            isObjectIdString(item) &&
-            (objectIdMode === "force" ||
-              (objectIdMode === "auto" && isObjectIdField(key)))
-          ) {
-            return new ObjectId(item);
-          } else if (typeof item === "string" && isISODateString(item)) {
-            return new Date(item);
-          } else if (
-            typeof item === "string" &&
-            item.startsWith("ISODate(") &&
-            item.endsWith(")")
-          ) {
-            const dateString = item.substring(8, item.length - 2);
-            return isISODateString(dateString) ? new Date(dateString) : item;
-          }
-          return item;
-        });
-      } else {
-        // Process nested objects
-        result[key] = processObjectIdInFilter(
-          value as Record<string, unknown>,
-          objectIdMode,
-          depth + 1,
-        );
-      }
-    } else {
-      result[key] = value;
-    }
+    // $dateFromString parses its input itself and rejects Date values.
+    result[key] =
+      key === "$dateFromString"
+        ? value
+        : convertValue(
+            value,
+            FIELD_VALUE_OPERATORS.has(key) ? parentField : key,
+            objectIdMode,
+            depth,
+          );
   }
+  return result as Filter<Document>;
+}
 
-  return result;
+function convertValue(
+  value: unknown,
+  field: string,
+  objectIdMode: ObjectIdConversionMode,
+  depth: number,
+): unknown {
+  if (typeof value === "string") {
+    if (
+      isObjectIdString(value) &&
+      (objectIdMode === "force" ||
+        (objectIdMode === "auto" && isObjectIdField(field)))
+    ) {
+      return new ObjectId(value);
+    }
+    return parseDateString(value) ?? value;
+  }
+  if (Array.isArray(value)) {
+    if (depth >= MAX_OBJECT_DEPTH) {
+      throw new Error(
+        `Object nesting exceeds the maximum depth of ${MAX_OBJECT_DEPTH}`,
+      );
+    }
+    return value.map((item) =>
+      convertValue(item, field, objectIdMode, depth + 1),
+    );
+  }
+  if (value && typeof value === "object") {
+    return processObjectIdInFilter(
+      value as Record<string, unknown>,
+      objectIdMode,
+      depth + 1,
+      field,
+    );
+  }
+  return value;
+}
+
+// Parse an ISO 8601 timestamp, plain or in ISODate("...") notation
+function parseDateString(value: string): Date | undefined {
+  const dateString =
+    value.startsWith("ISODate(") && value.endsWith(")")
+      ? value.substring(8, value.length - 2)
+      : value;
+  return isISODateString(dateString) ? new Date(dateString) : undefined;
 }
 
 // Helper function to check if a string appears to be an ObjectId

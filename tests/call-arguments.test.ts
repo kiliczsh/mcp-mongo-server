@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import type { Db, MongoClient } from "mongodb";
+import { type Db, type MongoClient, ObjectId } from "mongodb";
 import { handleCallToolRequest } from "../src/schemas/call.js";
 
 /** Call a tool against a stub collection and record what reaches the driver. */
@@ -87,4 +87,70 @@ test("update requires an explicit filter object", async () => {
     const { calls } = await callTool("update", { ...args, filter });
     assert.deepEqual(calls[0][0], {});
   }
+});
+
+const hex = "675dbc255bd793b887b4db0a";
+const id = new ObjectId(hex);
+const iso = "2025-01-01T00:00:00Z";
+const date = new Date(iso);
+
+async function convertedFilter(
+  filter: Record<string, unknown>,
+  objectIdMode?: string,
+) {
+  const { calls } = await callTool("query", {
+    filter,
+    objectIdMode,
+    includeTotal: false,
+  });
+  return calls[0][0];
+}
+
+test("ObjectId and date strings convert inside operators and arrays", async () => {
+  const cases: [Record<string, unknown>, Record<string, unknown>][] = [
+    [{ _id: hex }, { _id: id }],
+    [{ _id: { $in: [hex] } }, { _id: { $in: [id] } }],
+    [{ _id: { $not: { $eq: hex } } }, { _id: { $not: { $eq: id } } }],
+    [
+      { $or: [{ _id: hex }, { at: { $gte: iso } }] },
+      { $or: [{ _id: id }, { at: { $gte: date } }] },
+    ],
+    [
+      { $and: [{ $or: [{ userId: { $ne: hex } }] }] },
+      { $and: [{ $or: [{ userId: { $ne: id } }] }] },
+    ],
+    [{ at: { $in: [iso] } }, { at: { $in: [date] } }],
+    // Unrelated fields and pattern operators keep their strings.
+    [{ hash: { $in: [hex] } }, { hash: { $in: [hex] } }],
+    [{ _id: { $regex: hex } }, { _id: { $regex: hex } }],
+  ];
+  for (const [filter, expected] of cases) {
+    assert.deepEqual(await convertedFilter(filter), expected);
+  }
+});
+
+test("objectIdMode applies inside operators and arrays", async () => {
+  const filter = { $or: [{ _id: { $in: [hex] } }, { hash: hex, at: iso }] };
+  assert.deepEqual(await convertedFilter(filter, "none"), {
+    $or: [{ _id: { $in: [hex] } }, { hash: hex, at: date }],
+  });
+  assert.deepEqual(await convertedFilter(filter, "force"), {
+    $or: [{ _id: { $in: [id] } }, { hash: id, at: date }],
+  });
+});
+
+test("$dateFromString keeps its string input", async () => {
+  const filter = {
+    $expr: { $gte: ["$at", { $dateFromString: { dateString: iso } }] },
+  };
+  assert.deepEqual(await convertedFilter(filter), filter);
+});
+
+test("argument conversion limits nesting through arrays", async () => {
+  let filter: Record<string, unknown> = { a: 1 };
+  for (let depth = 0; depth < 5000; depth++) filter = { $and: [filter] };
+  const { calls, isError, text } = await callTool("query", { filter });
+  assert.equal(isError, true);
+  assert.match(text, /maximum depth/);
+  assert.equal(calls.length, 0);
 });
