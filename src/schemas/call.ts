@@ -734,6 +734,8 @@ async function handleQuery(
 
   if (!allowServerJs) {
     assertNoServerJs(queryFilter);
+    // Projections accept aggregation expressions, including $function.
+    assertNoServerJs(projection);
   }
 
   try {

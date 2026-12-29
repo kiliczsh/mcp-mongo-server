@@ -142,7 +142,7 @@ database allowlist.
 
 **Server-side JavaScript.** The operators `$function`, `$where`, and
 `$accumulator` are blocked by default in aggregation pipelines and in the
-filters for `query`, `count`, and `update`. In read-write mode,
+filters for `query`, `count`, and `update`, and in `query` projections. In read-write mode,
 `--allow-server-js` enables these operators.
 
 **Read-only mode** blocks writes, including the `$out` and `$merge`
