@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { MongoClient } from "mongodb";
 
+// MongoClient.close() waits for replies, so an unresponsive server could keep
+// the process alive after SIGTERM. Give up after this long.
+const CLOSE_TIMEOUT_MS = 2000;
+
 export interface TargetSelectors {
   connectionId?: unknown;
   database?: unknown;
@@ -184,13 +188,23 @@ export class Connections {
   }
 
   async close(): Promise<void> {
-    this.closing ??= Promise.allSettled(
+    this.closing ??= this.closeClients();
+    await this.closing;
+  }
+
+  private async closeClients(): Promise<void> {
+    const closed = Promise.allSettled(
       [...this.entries.values()].map(async ({ client, pending }) => {
         await pending?.catch(() => undefined);
         await client?.close();
       }),
-    ).then(() => undefined);
-    await this.closing;
+    );
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, CLOSE_TIMEOUT_MS);
+    });
+    await Promise.race([closed, timeout]);
+    clearTimeout(timer);
   }
 }
 
