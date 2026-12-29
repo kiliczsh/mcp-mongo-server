@@ -30,7 +30,7 @@ A Model Context Protocol (MCP) server that lets AI assistants work with your Mon
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 20.19 or newer
 
 ## Quick Start
 
