@@ -13,13 +13,18 @@ import type {
   Document,
   Filter,
   FindOptions,
+  ListIndexesOptions,
   MongoClient,
   ReadConcernLike,
   WriteConcern,
 } from "mongodb";
 import { ObjectId } from "mongodb";
 import type { Connections } from "../connections.js";
-import { type QueryLimits, readResultPage } from "../query-limits.js";
+import {
+  operationSignal,
+  type QueryLimits,
+  readResultPage,
+} from "../query-limits.js";
 import { buildCollectionSchema } from "./resource.js";
 import { WRITE_OPERATIONS } from "./tools.js";
 
@@ -279,7 +284,9 @@ export async function handleCallToolRequest({
     ) {
       const target = `${db.databaseName}.${collection.collectionName}`;
       try {
-        const options = { signal, timeoutMS: queryLimits.timeoutMS };
+        const options: ListIndexesOptions & { signal?: AbortSignal } = {
+          signal: operationSignal(signal, queryLimits.timeoutMS),
+        };
         return formatResponse(
           operation === "listIndexes"
             ? { indexes: await collection.indexes(options) }
@@ -713,8 +720,7 @@ async function handleQuery(
           limit,
           skip,
           sort,
-          signal,
-          timeoutMS: limits.timeoutMS,
+          signal: operationSignal(signal, limits.timeoutMS),
         } as FindOptions)
         .explain(explain as string);
 
@@ -735,10 +741,14 @@ async function handleQuery(
       ? Math.sign(limit) * Math.min(pageRows + 1, Number.MAX_SAFE_INTEGER)
       : limit;
     const cancelPeer = new AbortController();
-    const operationSignal = signal
-      ? AbortSignal.any([signal, cancelPeer.signal])
-      : cancelPeer.signal;
-    const options = { signal: operationSignal, timeoutMS: limits.timeoutMS };
+    const options = {
+      signal: operationSignal(
+        signal
+          ? AbortSignal.any([signal, cancelPeer.signal])
+          : cancelPeer.signal,
+        limits.timeoutMS,
+      ),
+    };
     const cursor = collection.find(queryFilter, {
       projection,
       limit: fetchLimit,
@@ -747,7 +757,7 @@ async function handleQuery(
       ...options,
     } as FindOptions);
     const read = bounded
-      ? readResultPage(cursor, limits, pageSize, operationSignal)
+      ? readResultPage(cursor, limits, pageSize, options.signal)
       : cursor.toArray().then((results) => ({
           results,
           hasMore: false,
@@ -852,8 +862,7 @@ async function handleAggregate(
           explain: {
             verbosity: explain as string,
           },
-          signal,
-          timeoutMS: limits.timeoutMS,
+          signal: operationSignal(signal, limits.timeoutMS),
         })
         .toArray();
 
@@ -862,8 +871,7 @@ async function handleAggregate(
 
     signal?.throwIfAborted();
     const cursor = collection.aggregate(processedPipeline, {
-      signal,
-      timeoutMS: limits.timeoutMS,
+      signal: operationSignal(signal, limits.timeoutMS),
     });
     const { results, truncated } =
       limits.documents !== undefined || limits.bytes !== undefined

@@ -91,7 +91,9 @@ test("shutdown is bounded when MongoDB stops replying", async () => {
     const books = db.collection("books");
     await books.findOne({});
     stalled = true;
-    await assert.rejects(books.find({}, { timeoutMS: 250 }).toArray());
+    await assert.rejects(
+      books.find({}, { signal: AbortSignal.timeout(250) }).toArray(),
+    );
     const start = performance.now();
     await connections.close();
     assert.ok(performance.now() - start < 3000);

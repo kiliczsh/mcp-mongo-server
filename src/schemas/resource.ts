@@ -14,6 +14,7 @@ import type {
   MongoClient,
 } from "mongodb";
 import { ObjectId } from "mongodb";
+import { operationSignal } from "../query-limits.js";
 import type { SendProgressFn } from "../server.js";
 import { paginate } from "../utils/pagination.js";
 
@@ -322,7 +323,7 @@ export async function buildCollectionSchema(
     signal?.throwIfAborted();
     documentCount = await collection.countDocuments(
       {},
-      { timeoutMS: 5000, signal },
+      { signal: operationSignal(signal, 5000) },
     );
   } catch (countError) {
     signal?.throwIfAborted();
@@ -334,7 +335,7 @@ export async function buildCollectionSchema(
       signal?.throwIfAborted();
       const stats = await db.command(
         { collStats: collectionName },
-        { timeoutMS: 5000, signal },
+        { signal: operationSignal(signal, 5000) },
       );
       documentCount = stats.count;
     } catch {

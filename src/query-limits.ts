@@ -25,6 +25,16 @@ export function readQueryLimits(env: NodeJS.ProcessEnv): QueryLimits {
   };
 }
 
+/** Combine request cancellation with the configured operation timeout. */
+export function operationSignal(
+  signal: AbortSignal | undefined,
+  timeoutMS: number | undefined,
+): AbortSignal | undefined {
+  if (timeoutMS === undefined) return signal;
+  const timeout = AbortSignal.timeout(timeoutMS);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
+}
+
 interface ResultCursor<T> {
   next(): Promise<T | null>;
   close(): Promise<void>;
